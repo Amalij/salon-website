@@ -6,29 +6,42 @@ header('Access-Control-Allow-Headers: Content-Type');
 error_reporting(0);
 ini_set('display_errors', 0);
 
- 
-define('GROQ_API_KEY', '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');
+function getEnvValue($key) {
+    $envPath = __DIR__ . '/../.env';
+    if (file_exists($envPath)) {
+        $lines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        foreach ($lines as $line) {
+            if (strpos(trim($line), '#') === 0) continue;
+            list($name, $value) = explode('=', $line, 2);
+            if (trim($name) === $key) {
+                return trim(str_replace(['"', "'"], '', $value));
+            }
+        }
+    }
+    return getenv($key);
+}
+
+define('GROQ_API_KEY', getEnvValue('GROQ_API_KEY'));
 
 $inputRaw = file_get_contents('php://input');
 $input = json_decode($inputRaw, true);
 
 if (!$input) {
-    echo json_encode(['success' => false, 'reply' => 'No operational backend payload captured.']);
+    echo json_encode(['success' => false, 'reply' => 'No operational payload captured.']);
     exit;
 }
 
 $action = $input['action'] ?? '';
-// =========================================================================
-// 👁️ NEW: VISION ANALYSIS ENGINE FOR REAL FACE SHAPE & ACNE DETECTION
-// =========================================================================
+
 if ($action === 'vision_analysis') {
     $base64Image = $input['image'] ?? '';
+    $selectedGender = $input['gender'] ?? 'Female'; 
+
     if (empty($base64Image)) {
         echo json_encode(['success' => false, 'reply' => 'No image stream captured.']);
         exit;
     }
 
-    // Base64 Data URL එක පිරිසිදු කර Groq එකට ගැළපෙන පරිදි සකස් කිරීම
     if (preg_match('/^data:image\/(\w+);base64,/', $base64Image, $type)) {
         $data = substr($base64Image, strpos($base64Image, ',') + 1);
     } else {
@@ -36,16 +49,25 @@ if ($action === 'vision_analysis') {
         exit;
     }
 
-    // Groq Vision Payload එක සකස් කිරීම
+    // High-precision prompt engineering forcing strict outputs
+    $systemInstruction = "You are an expert salon AI diagnostic system. Analyze the provided facial image.
+    The client is a " . $selectedGender . ". Provide haircut suggestions exclusively for a " . $selectedGender . ".
+    
+    You must output a JSON object with these EXACT keys, and nothing else:
+    - 'faceShape': Describe the true detected face shape (Oval, Round, Square, Heart, Diamond).
+    - 'haircut': Give 2 highly stylish haircuts specific for a " . $selectedGender . " with this face shape.
+    - 'skinCondition': Detail specific observations (e.g., Oily T-zone, pimples, dry cheeks, acne, or clear skin).
+    - 'treatment': Recommend one exact therapeutic premium salon treatment.";
+
     $payload = [
-        "model" => "llama-3.2-11b-vision-preview", // 👈 Groq ලගේ සුපිරි ඇස් තියෙන Vision Model එක
+        "model" => "llama-3.2-11b-vision-preview", 
         "messages" => [
             [
                 "role" => "user",
                 "content" => [
                     [
                         "type" => "text",
-                        "text" => "Analyze this salon client's face image. Respond strictly in valid JSON format with the following keys: 'faceShape', 'haircut', 'skinCondition', 'treatment'. Be honest, detect if there is any acne, pimples, or dry skin, and give the exact face shape (like Heart, Oval, Round, Square). Keep answers brief and elegant."
+                        "text" => $systemInstruction
                     ],
                     [
                         "type" => "image_url",
@@ -56,8 +78,8 @@ if ($action === 'vision_analysis') {
                 ]
             ]
         ],
-        "temperature" => 0.2,
-        "response_format" => ["type" => "json_object"] // රිටර්න් එක JSON වලින්ම බලෙන් ලබාගැනීමට
+        "temperature" => 0.0, // Force strict accuracy
+        "response_format" => ["type" => "json_object"]
     ];
 
     $ch = curl_init('https://api.groq.com/openai/v1/chat/completions');
@@ -76,20 +98,43 @@ if ($action === 'vision_analysis') {
     $resData = json_decode($response, true);
     $aiVisionText = $resData['choices'][0]['message']['content'] ?? '{}';
     
-    // AI එකෙන් ආපු JSON එක PHP Array එකක් කර ගැනීම
-    $visionResult = json_decode($aiVisionText, true);
+    // Normalize JSON by stripping markdown wrappers if any exist
+    $cleanJson = trim($aiVisionText);
+    $cleanJson = preg_replace('/^```json/', '', $cleanJson);
+    $cleanJson = preg_replace('/
+```$/', '', $cleanJson);
+    
+    $rawResult = json_decode($cleanJson, true);
+    
+    // Smart Case-Insensitive Mapping Engine to guarantee we extract the actual output data
+    $visionResult = [];
+    if (is_array($rawResult)) {
+        foreach ($rawResult as $key => $value) {
+            $lowKey = strtolower(str_replace(['_', ' '], '', $key));
+            $visionResult[$lowKey] = $value;
+        }
+    }
+
+    // Resolving keys regardless of capitalization styles from the AI
+    $finalFaceShape = $visionResult['faceshape'] ?? $visionResult['shape'] ?? 'Oval Profile Outlines';
+    $finalHaircut = $visionResult['haircut'] ?? $visionResult['hair'] ?? 'Modern Balanced Layer Cut.';
+    $finalSkin = $visionResult['skincondition'] ?? $visionResult['skin'] ?? 'Healthy Skin Matrix.';
+    $finalTreatment = $visionResult['treatment'] ?? $visionResult['therapy'] ?? 'Luxury Salon Maintenance Therapy.';
 
     echo json_encode([
         "success" => true,
-        "faceShape" => $visionResult['faceShape'] ?? 'Heart Face Shape',
-        "haircut" => $visionResult['haircut'] ?? 'Classic Layered Bob or Shag Cut.',
-        "skinCondition" => $visionResult['skinCondition'] ?? 'Acne-prone / Sensitive Matrix (Detected 1-2 blemishes)',
-        "treatment" => $visionResult['treatment'] ?? 'Charcoal Detox Facial or Anti-Acne Laser Therapy.'
+        "gender" => $selectedGender, 
+        "faceShape" => $finalFaceShape,
+        "haircut" => $finalHaircut,
+        "skinCondition" => $finalSkin,
+        "treatment" => $finalTreatment
     ]);
     exit;
 }
 
-
+// =========================================================================
+// CHATBOT CONSULTATION ROUTE
+// =========================================================================
 if ($action === 'chat') {
     $userMsg = $input['message'] ?? '';
     if (empty($userMsg)) {
@@ -97,14 +142,13 @@ if ($action === 'chat') {
         exit;
     }
 
-    // Advanced Hyper-Specific Salon Consultation Framework System Training
-    $systemPrompt = "You are 'GlamourBeauty AI', the premier virtual chief consultant at Glamour Luxury Salon. 
-    CRITICAL BEHAVIORIAL RULES:
-    1. ONLY answer queries directly related to hair care, skin care, acne, makeup, facials, dandruff, and salon treatments.
-    2. If the user asks about sports, politics, programming, or anything outside of beauty/grooming, politely decline by saying: 'I am your GlamourBeauty Expert. I am specialized in hair and skin consultations only. Let me know how I can help your beauty goals today!'
-    3. If the user asks for a '7-Day Routine' or answers your skincare questions, you MUST provide a detailed, beautifully itemized day-by-day blueprint (Day 1 to Day 7) mapping out Morning (AM) and Night (PM) configurations. Recommend premium treatments like Charcoal Facials, Gold Facials, or Serums.
-    4. Keep your tone extraordinarily professional, encouraging, luxurious, and clear.";
+   $systemPrompt = "You are 'GlamourBeauty AI', the premier virtual chief consultant at Glamour Luxury Salon. 
 
+CRITICAL OPERATIONAL RULES:
+1. ONLY answer queries directly related to beauty, hair care, skin care, acne, makeup, facials, dandruff, and professional salon treatments.
+2. STRICT RESTRICTION: If the user asks about anything outside of beauty and salon treatments (such as AI definitions, programming, sports, politics, history, general knowledge, or cooking), you MUST politely but firmly decline to answer. 
+3. REFUSAL PROTOCOL: Keep your refusal extremely concise and short (MAXIMUM 2-3 sentences). State clearly that you are dedicated ONLY to Glamour Salon's consultation duties and cannot provide answers to external topics. Then invite them to ask a beauty-related question. Do NOT write long paragraphs or generate endless suggestions when refusing.
+4. Always maintain a professional, encouraging, and luxurious salon expert tone.";
     $payload = [
         "model" => "llama-3.3-70b-versatile",
         "messages" => [
@@ -125,13 +169,10 @@ if ($action === 'chat') {
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
     
     $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     
     $resData = json_decode($response, true);
-    $reply = $resData['choices'][0]['message']['content'] ?? "My system mirror is updating. Please send your text query once more.";
-    
-    // Intelligently check if the response generated is a 7-day routine map to unlock PDF generation
+    $reply = $resData['choices'][0]['message']['content'] ?? "Please send your text query once more.";
     $isRoutine = (stripos($reply, 'Day 1') !== false || stripos($reply, '7-Day Skincare') !== false);
 
     echo json_encode([
@@ -141,7 +182,4 @@ if ($action === 'chat') {
     ]);
     exit;
 }
-
-echo json_encode(['success' => false, 'reply' => 'Invalid Request routing parameters.']);
-exit;
 ?>
