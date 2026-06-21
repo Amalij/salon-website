@@ -21,7 +21,7 @@ Welcome to the official repository for the **Glamour Beauty Salon** web applicat
 * **Database:** MySQL / MariaDB
 * **Frontend:** HTML5, CSS3 (Custom Styles), JavaScript (ES6)
 * **AI Components:** `face-api.js` (Local Models) & Groq Cloud API Engine (`llama-3.2-11b-vision-preview` / `llama-3.3-70b-versatile`)
-* **Environment:** Apache Server (XAMPP / WAMP)
+* **Environment:** Apache Server (XAMPP)
 
 ---
 
